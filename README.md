@@ -37,6 +37,9 @@ BriefReady analyzes raw project text on demand and classifies every finding into
   - Moving any item to **Missing** hides its quotation from the active view while retaining original AI evidence internally for restoration.
   - **Restore AI Classifications** reverts classification edits and checklist toggles back to the original AI output without clearing your submitted request snapshot or edited draft brief.
 - **Exact Quotation / Evidence Verification:** Every `evidence` field in `confirmedRequirements` and `unclearRequirements` is checked server-side against the original request text (whitespace and typographic quotes normalized for matching). Fabricated or paraphrased quotes trigger a single controlled retry and are rejected (`502 INVALID_AI_RESPONSE`) if still invalid.
+- **Requirement Traceability & Deterministic Change Impact:** Assigns permanent IDs (`REQ-C*`, `REQ-U*`, `DEC-M*`, `DEL-*`, `Q-*`) that remain fixed across human edits, maps each quoted requirement to its exact character range and line number(s) in the immutable `Original Submitted Request` snapshot, transparently flags repeated phrases (`ambiguous`) and unmatched quotes (`unverified`), records an append-only session **Change Log**, and computes zero-LLM **Direct**, **Indirect**, and honest **Unknown** downstream impacts (with explicit `Review required` indicators). Designed to link cleanly into upcoming Project Estimation and Proposal / SOW modules.
+- **AI Project Estimation Engine (`POST /api/estimate`):** Generates range-based complexity (`Low` / `Medium` / `High`), timeline duration ranges with phases and increase/decrease factors, effort ranges in person-hours by role, a linked `TASK-*` breakdown with explicit acyclic `dependsOn` dependencies, separated assumptions/facts/unresolved decisions/risks, confidence levels, and estimation warnings. Automatically detects **stale estimates** when you reclassify requirements, edit notes, or toggle deliverables, and plugs `TASK-*` items directly into the Phase 9C deterministic traceability & change-impact graph. Never overwrites your Draft Brief or manual classifications.
+- **AI Proposal & Scope Generator (`POST /api/proposal`):** Generates a 12-section editable **Project Proposal & Statement of Work (SOW)** (Overview, Objectives, Scope of Work, Deliverables, Implementation Approach, Timeline & Milestones, Effort & Resources, Assumptions & Constraints, Measurable Acceptance Criteria, Client Responsibilities, Change Management, and Commercial Information) from your reviewed scope, traceability IDs, and optional Phase 9D estimate. Protects manual edits on regeneration, detects stale proposals, copies your latest edited text, and never invents budgets, payment terms, contractual guarantees, or fixed deadlines.
 - **Workspace Controls:** State-controlled textarea with live character counter (`0 / 5,000`), word count badge, progress bar, **Load Example**, **Clear**, and `Ctrl / Cmd + Enter` keyboard shortcut.
 - **Resilient UI States:** Clear **Idle**, **Loading** (disabled controls, spinner, status banner, duplicate-submit protection), **Success** (auto-scroll and focus to results), and **Error** (user-friendly banner, HTTP status badge, **Try Again** button) states with accessible toast notifications.
 - **Honest Empty States:** When any returned category array is empty, BriefReady shows a helpful empty-state message rather than placeholder or fabricated content.
@@ -182,6 +185,61 @@ Content-Type: application/json
 
 Allowed values for `priority` and `importance`: `"High"`, `"Medium"`, `"Low"`. Any category with no findings returns an empty array `[]`.
 
+### `POST /api/estimate`
+
+Generates a range-based project estimate from the original request and current human-reviewed state using the shared Gemini infrastructure (`store: false`, `retries: { strategy: "none" }`, `aiRateLimiter`).
+
+**Request Body:**
+```json
+{
+  "projectTitle": "Project title",
+  "summary": "Short project summary",
+  "originalRequest": "Immutable original client request",
+  "confirmedRequirements": [
+    {
+      "traceId": "REQ-C1",
+      "requirement": "Requirement text",
+      "priority": "High",
+      "evidence": "Exact verbatim quote or null",
+      "userNote": null,
+      "isUserCorrected": false,
+      "originalStatus": "confirmed"
+    }
+  ],
+  "unclearRequirements": [],
+  "missingDecisions": [],
+  "deliverables": [
+    { "traceId": "DEL-1", "item": "Deliverable name", "completed": false }
+  ]
+}
+```
+
+**Validation & Anti-Fabrication Guards:**
+- Enforces unique `traceId` values across all supplied arrays, non-empty `originalRequest`, at least one item, and combined serialized size ≤ `AI_STRUCTURED_MAX_LENGTH` (`20,000` chars default).
+- Keeps `originalRequestQuote` separate from `userClarificationNote` (missing items always pass `originalRequestQuote: null`).
+- Validates server-side that all numeric ranges satisfy `min <= max`, every task ID matches `TASK-<n>` uniquely, every `linkedRequirementIds` / `linkedDeliverableIds` / `warnings[].relatedIds` entry exists in the supplied input (or generated tasks), and `dependsOn` references are valid and acyclic. Invalid references trigger one controlled retry and return `502 INVALID_AI_RESPONSE` if still invalid.
+
+**Response (`200 OK`):**
+Returns `{ complexity, timeline, effort, tasks, assumptionsAndRisks, warnings, disclaimer }`, where all estimates are honest **ranges** with explicit confidence levels (`Low` / `Medium` / `High`) and a non-contractual planning disclaimer.
+
+### `POST /api/proposal`
+
+Generates a structured 12-section Project Proposal and Statement of Work (SOW) using the shared Gemini infrastructure (`store: false`, `retries: { strategy: "none" }`, `aiRateLimiter`).
+
+**Request Body:**
+Accepts `{ projectTitle, summary, originalRequest, confirmedRequirements, unclearRequirements, missingDecisions, deliverables, clientQuestions?, traceabilitySummary?, estimation? }`, where `estimation` is the optional Phase 9D response (`null` when unavailable).
+
+**Anti-Fabrication & Validation Rules:**
+- Enforces unique `traceId` values across supplied arrays and combined size ≤ `AI_STRUCTURED_MAX_LENGTH` (`20,000` chars default).
+- Keeps `confirmedRequirements` separate from `unclearRequirements` / `missingDecisions` — server rejects any proposal that promotes unresolved IDs into `scopeOfWork.inScope` or duplicates an item in both `inScope` and `outOfScope`.
+- Validates every `deliverableId`, `linkedRequirementIds`, `linkedTaskIds`, and `acceptanceCriteria[].linkedIds` entry against the supplied input (and rejects task references or `availability: "estimated"` when `estimation` is `null`).
+- Rejects empty or vague standalone acceptance criteria (e.g., *"works properly"*, *"looks good"*, *"fast"*, *"user-friendly"*).
+- Leaves unprovided commercial fields explicitly marked **`Not provided`**, **`To be agreed`**, and **`To be confirmed — this draft is not a binding legal agreement.`**
+- Retries once with validation feedback on schema/reference failure and responds with `502 INVALID_AI_RESPONSE` if still invalid.
+
+**Response (`200 OK`):**
+Returns `{ projectOverview, projectObjectives, scopeOfWork, deliverables, implementationApproach, timelineAndMilestones, effortAndResources, assumptionsAndConstraints, acceptanceCriteria, clientResponsibilities, changeManagement, commercialInformation }`.
+
 **Error Responses:**
 
 All errors follow a consistent JSON structure:
@@ -202,6 +260,7 @@ All errors follow a consistent JSON structure:
 | `403` | `CORS_NOT_ALLOWED` | Request `Origin` is not listed in `CLIENT_URL`. |
 | `404` | `NOT_FOUND` | Unknown API route. |
 | `413` | `PAYLOAD_TOO_LARGE` | Body exceeds `JSON_BODY_LIMIT`. |
+| `429` | `RATE_LIMIT_EXCEEDED` | Process-local AI endpoint rate limit exceeded (`RATE_LIMIT_MAX_REQUESTS` per `RATE_LIMIT_WINDOW_MS`). |
 | `429` | `AI_QUOTA_EXCEEDED` | Gemini API rate limit or quota exceeded. |
 | `502` | `AI_AUTH_ERROR` | Gemini API rejected server authentication credentials. |
 | `502` | `AI_UPSTREAM_ERROR` | Gemini API rejected the request (`4xx`). |
@@ -231,22 +290,34 @@ BriefReady/
 │   │   ├── components/
 │   │   │   ├── AnalysisResults.jsx
 │   │   │   ├── BrandMark.jsx
+│   │   │   ├── EstimationPanel.jsx
 │   │   │   ├── Features.jsx
 │   │   │   ├── Footer.jsx
 │   │   │   ├── Hero.jsx
 │   │   │   ├── Navbar.jsx
 │   │   │   ├── ProductPreview.jsx
+│   │   │   ├── ProposalPanel.jsx
+│   │   │   ├── ReviewItemCard.jsx
 │   │   │   ├── Toast.jsx
+│   │   │   ├── TraceabilityPanel.jsx
 │   │   │   └── Workspace.jsx
 │   │   ├── data/
 │   │   │   └── sampleData.js
 │   │   ├── services/
-│   │   │   └── analyzeApi.js
+│   │   │   ├── analyzeApi.js
+│   │   │   ├── estimateApi.js
+│   │   │   └── proposalApi.js
 │   │   └── utils/
-│   │       └── analysisReview.js
+│   │       ├── analysisReview.js
+│   │       ├── estimation.js
+│   │       ├── proposal.js
+│   │       └── traceability.js
 │   └── tests/
 │       ├── analyzeApi.test.js
-│       └── analysisReview.test.js
+│       ├── analysisReview.test.js
+│       ├── estimation.test.js
+│       ├── proposal.test.js
+│       └── traceability.test.js
 └── server/
     ├── .env.example
     ├── package.json
@@ -259,22 +330,36 @@ BriefReady/
     │   │   └── gemini.js
     │   ├── controllers/
     │   │   ├── analyzeController.js
-    │   │   └── healthController.js
+    │   │   ├── estimateController.js
+    │   │   ├── healthController.js
+    │   │   └── proposalController.js
     │   ├── middleware/
     │   │   ├── errorHandler.js
-    │   │   └── notFoundHandler.js
+    │   │   ├── notFoundHandler.js
+    │   │   └── rateLimiter.js
     │   ├── routes/
     │   │   ├── analyzeRoutes.js
+    │   │   ├── estimateRoutes.js
     │   │   ├── healthRoutes.js
-    │   │   └── index.js
+    │   │   ├── index.js
+    │   │   └── proposalRoutes.js
     │   ├── services/
+    │   │   ├── geminiService.js
+    │   │   ├── projectEstimationService.js
+    │   │   ├── proposalGenerationService.js
     │   │   └── requirementAnalysisService.js
     │   ├── utils/
     │   │   └── AppError.js
     │   └── validators/
-    │       └── analysisSchema.js
+    │       ├── analysisSchema.js
+    │       ├── estimateSchema.js
+    │       └── proposalSchema.js
     └── tests/
-        └── analyze.test.js
+        ├── analyze.test.js
+        ├── estimate.test.js
+        ├── geminiService.test.js
+        ├── proposal.test.js
+        └── rateLimiter.test.js
 ```
 
 ---
@@ -327,9 +412,14 @@ Configured in `server/.env` (template in [server/.env.example](server/.env.examp
 | `CLIENT_URL` | `http://localhost:5173` | No | Allowed CORS origin(s), comma-separated for multiple `http(s)` origins. |
 | `JSON_BODY_LIMIT` | `100kb` | No | Express JSON parser size limit (format: e.g., `100kb`, `1mb`). |
 | `ANALYZE_MAX_LENGTH` | `5000` | No | Maximum allowed character length of `request` in `POST /api/analyze` (`100`–`50000`). |
+| `AI_STRUCTURED_MAX_LENGTH` | `20000` | No | Maximum serialized JSON size (chars) enforced by `POST /api/estimate` and `POST /api/proposal` (`1000`–`100000`). |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | No | Fixed-window duration (ms) for process-local AI endpoint rate limiting (`1000`–`3600000`). |
+| `RATE_LIMIT_MAX_REQUESTS` | `15` | No | Maximum AI requests per client IP per window (`1`–`1000`). `/api/health` is never rate-limited. |
 | `GEMINI_API_KEY` | *(empty)* | **Yes** (for live analysis) | Google Gemini API key read exclusively by the server. Missing key returns `503 GEMINI_NOT_CONFIGURED`. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | No | Gemini model ID passed to the Interactions API. Can be overridden in `server/.env` if another model is preferred or if the active model experiences high-demand `503` responses or timeouts. |
 | `GEMINI_TIMEOUT_MS` | `30000` | No | Per-call timeout in milliseconds (`1000`–`120000`). |
+| `GEMINI_MAX_OUTPUT_TOKENS` | `4096` | No | Default maximum output tokens passed to Gemini structured JSON calls (`256`–`16384`). `POST /api/proposal` raises the default floor to `8192` to prevent truncation of 12-section SOW responses. |
+| `GEMINI_VALIDATION_RETRIES` | `1` | No | Controlled retries on empty/malformed/invalid AI structured JSON responses (`0`–`3`). |
 
 ---
 
@@ -365,7 +455,7 @@ Both packages use Node's built-in `node:test` runner.
 cd server; npm test
 ```
 
-**Frontend tests (API client unit tests with mocked `fetch`):**
+**Frontend tests (API clients, review/copy helpers, traceability, estimation, and proposal logic):**
 ```powershell
 cd client; npm test
 ```
@@ -450,8 +540,9 @@ Set this environment variable in Vercel:
 - **Server-side API key only:** `GEMINI_API_KEY` is never exposed to the React client, Vite config, or API responses.
 - **No request persistence:** Interactions API requests explicitly set `store: false`, and the backend has no database or request logging.
 - **Git secret protection:** `.gitignore` excludes `.env`, `.env.*` (preserving `!.env.example`), `node_modules/`, and `dist/`. Keep `server/.env` private and never commit it; `server/.env.example` contains an empty `GEMINI_API_KEY=`.
-- **Safe diagnostics:** Server diagnostic logs record only `{ model, appCode, upstreamStatus, upstreamCode, upstreamMessage }`. Configured API keys, `Bearer` tokens, `AIza...` / `AQ....` patterns, and `?key=` parameters are redacted, and user request text is never logged.
-- **HTTP hardening:** `x-powered-by` is disabled, CORS origins are allowlisted, JSON body size is capped, and production errors omit stack traces and internal error details.
+- **Safe diagnostics:** Server diagnostic logs record only `{ model, appCode, upstreamStatus, upstreamCode, upstreamMessage }` for upstream failures and `{ model, appCode, validationCode, attempts, categories, paths, summary }` for structured validation failures. Configured API keys, `Bearer` tokens, `AIza...` / `AQ....` patterns, and `?key=` parameters are redacted, and user request text is never logged.
+- **HTTP hardening & rate limiting:** `x-powered-by` is disabled, CORS origins are allowlisted, JSON body size is capped, production errors omit stack traces and internal error details, and expensive AI endpoints are protected by a process-local in-memory rate limiter (`GET /api/health` is excluded). In production (`NODE_ENV=production`), `trust proxy` is set to `1` for reverse-proxy IP forwarding (e.g., Render).
+- **Shared Gemini infrastructure:** `server/src/services/geminiService.js` centralizes `@google/genai` Interactions API execution, Zod JSON Schema conversion, controlled validation retries, escaped-newline normalization, secret redaction, and safe diagnostic logging for all current and upcoming AI modules.
 - **SDK retry safety:** `retries: { strategy: "none" }` is passed to `@google/genai` (`3.12.0`) to prevent an Undici `Request.clone()` crash (`TypeError: unusable`) from masking upstream `429`/`503` errors.
 
 ---
@@ -459,9 +550,13 @@ Set this environment variable in Vercel:
 ## Current Limitations
 
 - **No authentication or user accounts** — designed as a single-user scoping workspace.
-- **No database or persistent storage** — generated briefs, checklist toggles, and draft edits live only in browser memory and clear on refresh or when clicking **Clear**.
+- **Keyword-matched traceability links require manual review** — because `/api/analyze` does not yet return explicit requirement-to-deliverable foreign keys, links between requirements, deliverables, and client questions are inferred conservatively from overlapping terms and always marked **`Review required`**. Unlinked items are explicitly labeled **`Unknown`** rather than fabricated.
+- **AI estimation ranges are planning guidance, not contractual quotes** — effort (`person-hours`) and timeline (`days`/`weeks`) ranges depend on the completeness of the reviewed scope. Missing decisions and unclear requirements lower confidence (`Low` / `Medium`) and surface explicit warnings; edits made after estimation mark the estimate as outdated until regenerated.
+- **Generated proposals are editable drafts, not legal agreements** — commercial budget defaults to `Not provided`, payment terms default to `To be agreed`, and contractual terms require legal review before client sign-off.
+- **No database or persistent storage** — generated briefs, estimates, proposals, checklist toggles, traceability change logs, and draft edits live only in browser memory and clear on refresh or when clicking **Clear**.
 - **Requires a live Gemini API key** — live analysis fails with `503 GEMINI_NOT_CONFIGURED` if `GEMINI_API_KEY` is not set.
 - **Upstream rate limits & availability** — free-tier quotas (`429 AI_QUOTA_EXCEEDED`), temporary high demand (`503 AI_SERVICE_UNAVAILABLE`), and slow responses (`504 AI_TIMEOUT`) can affect live calls. In testing, `gemini-3.8-flash` timed out at `30,000 ms`, while `gemini-3.5-flash-lite` succeeded live when configured in `server/.env`.
 - **Strict quotation matching** — `validateEvidenceQuotations` rejects paraphrased quotes or punctuation edits (allowing only whitespace and smart-quote normalization).
 - **Static sample sections** — the Hero transformation card and Product Preview tabs display illustrative static data clearly labeled as sample content, separate from live API results.
-- **No deployment or automated browser E2E suite yet** — frontend unit tests cover the API client (mocked `fetch`) and human-review/copy helper logic (`analysisReview.test.js`); live visual/interactive QA is performed manually in the browser.
+- **Process-local rate limiting:** AI endpoint rate limiting (`RATE_LIMIT_MAX_REQUESTS` / `RATE_LIMIT_WINDOW_MS`) is stored in Node.js process memory only—it resets on server restart and is not shared across multiple instances. Use a shared store (e.g., Redis) before scaling horizontally.
+- **No automated browser E2E suite yet** — frontend unit tests cover API clients (mocked `fetch`), human-review/copy helpers, traceability/change-impact logic, estimation helpers, and proposal editing/stale/copy logic (`45` tests); live visual/interactive QA is performed manually in the browser.

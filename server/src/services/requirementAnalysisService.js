@@ -1,11 +1,15 @@
 import { env } from "../config/env.js";
-import { getGeminiClient } from "../config/gemini.js";
-import { AppError } from "../utils/AppError.js";
+import {
+  generateStructuredJson,
+  normalizeEscapedNewlines,
+} from "./geminiService.js";
 import {
   analysisJsonSchema,
   analysisResponseSchema,
   validateEvidenceQuotations,
 } from "../validators/analysisSchema.js";
+
+export { normalizeEscapedNewlines };
 
 const SYSTEM_INSTRUCTION = `You are BriefReady, a senior software scoping and requirements analyst.
 
@@ -49,267 +53,39 @@ function buildPrompt(requestText, retryFeedback = null) {
   return prompt;
 }
 
-function sanitizeErrorMessage(rawMessage, secretKey = env.geminiApiKey) {
-  let text = String(rawMessage || "Unknown upstream error");
-  if (secretKey) {
-    const escaped = secretKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    text = text.replace(new RegExp(escaped, "g"), "[REDACTED]");
-  }
-  text = text
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-    .replace(/\bAIza[0-9A-Za-z_-]{10,}\b/g, "[REDACTED]")
-    .replace(/\bAQ\.[0-9A-Za-z._-]{10,}\b/g, "[REDACTED]")
-    .replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return text.slice(0, 300);
-}
-
-function extractErrorDiagnostics(error, model) {
-  const rawStatus =
-    error?.status ?? error?.statusCode ?? error?.rawResponse?.status;
-  const upstreamStatus =
-    Number.isInteger(Number(rawStatus)) && Number(rawStatus) > 0
-      ? Number(rawStatus)
-      : null;
-
-  let upstreamCode =
-    error?.error?.error?.code || error?.error?.code || error?.code || null;
-  let deepestCauseMessage = null;
-
-  let current = error?.cause;
-  for (let depth = 0; current && depth < 6; depth++) {
-    if (!upstreamCode && current?.code) {
-      upstreamCode = String(current.code);
-    }
-    if (current?.message) {
-      deepestCauseMessage = String(current.message);
-    }
-    current = current.cause;
-  }
-
-  const rawMessage =
-    error?.error?.error?.message ||
-    error?.message ||
-    deepestCauseMessage ||
-    "Unknown upstream error";
-
-  const combinedMessage =
-    deepestCauseMessage && !String(rawMessage).includes(deepestCauseMessage)
-      ? `${rawMessage} (${deepestCauseMessage})`
-      : rawMessage;
+export async function analyzeProjectRequest(requestText, options = {}) {
+  const analysis = await generateStructuredJson({
+    systemInstruction: SYSTEM_INSTRUCTION,
+    prompt: buildPrompt(requestText),
+    buildRetryPrompt: (feedback) => buildPrompt(requestText, feedback),
+    schema: analysisResponseSchema,
+    jsonSchema: analysisJsonSchema,
+    validateResult: (data) => {
+      const quoteCheck = validateEvidenceQuotations(requestText, data);
+      if (quoteCheck.valid) {
+        return { ok: true };
+      }
+      const badList = quoteCheck.invalidQuotes
+        .slice(0, 6)
+        .map((q) => `${q.section}[${q.index}]="${q.evidence}"`)
+        .join("; ");
+      return {
+        ok: false,
+        feedback: `These evidence quotations were not exact substrings of the original request: ${badList}`,
+        code: "INVALID_AI_EVIDENCE",
+      };
+    },
+    client: options.client,
+    model: options.model ?? env.geminiModel,
+    timeoutMs: options.timeoutMs ?? env.geminiTimeoutMs,
+    maxOutputTokens: options.maxOutputTokens ?? env.geminiMaxOutputTokens,
+    maxRetries: options.maxRetries ?? env.geminiValidationRetries,
+    invalidResponseMessage:
+      "The AI returned an invalid or unverifiable analysis response. Please try again.",
+  });
 
   return {
-    model,
-    upstreamStatus,
-    upstreamCode: upstreamCode ? String(upstreamCode) : null,
-    upstreamMessage: sanitizeErrorMessage(combinedMessage),
+    ...analysis,
+    draftBrief: normalizeEscapedNewlines(analysis.draftBrief),
   };
-}
-
-function logUpstreamFailure(diagnostics, appError) {
-  console.error(
-    "[Gemini Diagnostic]",
-    JSON.stringify({
-      model: diagnostics.model,
-      appCode: appError.code,
-      upstreamStatus: diagnostics.upstreamStatus,
-      upstreamCode: diagnostics.upstreamCode,
-      upstreamMessage: diagnostics.upstreamMessage,
-    })
-  );
-}
-
-function mapGeminiError(error, model = env.geminiModel) {
-  if (error instanceof AppError) return error;
-
-  const diag = extractErrorDiagnostics(error, model);
-  const status = diag.upstreamStatus;
-  const name = error?.name || "";
-  const code = String(diag.upstreamCode || "");
-  const message = diag.upstreamMessage;
-
-  let appError;
-
-  if (
-    status === 429 ||
-    /RESOURCE_EXHAUSTED|quota|rate limit/i.test(`${code} ${message}`)
-  ) {
-    appError = new AppError(
-      429,
-      "AI_QUOTA_EXCEEDED",
-      "Gemini API rate limit or quota exceeded. Please try again later."
-    );
-  } else if (
-    status === 408 ||
-    status === 504 ||
-    name === "AbortError" ||
-    name === "RequestTimeoutError" ||
-    name === "ContinuationInterruptedError" ||
-    /DEADLINE_EXCEEDED|ETIMEDOUT|timeout|timed out/i.test(`${code} ${name} ${message}`)
-  ) {
-    appError = new AppError(
-      504,
-      "AI_TIMEOUT",
-      "The analysis request timed out while waiting for Gemini. Please try again."
-    );
-  } else if (
-    status === 401 ||
-    status === 403 ||
-    /UNAUTHENTICATED|PERMISSION_DENIED|API_KEY_INVALID|invalid api key/i.test(
-      `${code} ${message}`
-    )
-  ) {
-    appError = new AppError(
-      502,
-      "AI_AUTH_ERROR",
-      "Server authentication with the Gemini API failed. Verify GEMINI_API_KEY configuration."
-    );
-  } else if (
-    status === 503 ||
-    /service_unavailable|UNAVAILABLE|high demand/i.test(`${code} ${message}`)
-  ) {
-    appError = new AppError(
-      503,
-      "AI_SERVICE_UNAVAILABLE",
-      "The Gemini model is temporarily unavailable due to high demand. Please try again shortly."
-    );
-  } else if (status !== null && status >= 400 && status < 500) {
-    appError = new AppError(
-      502,
-      "AI_UPSTREAM_ERROR",
-      "The Gemini API rejected the analysis request."
-    );
-  } else {
-    appError = new AppError(
-      502,
-      "AI_SERVICE_ERROR",
-      "Failed to complete requirement analysis due to an upstream AI service error."
-    );
-  }
-
-  logUpstreamFailure(diag, appError);
-  return appError;
-}
-
-export function normalizeEscapedNewlines(value) {
-  if (typeof value !== "string") return value;
-  return value.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
-}
-
-function extractRawOutputText(interaction) {
-  if (typeof interaction?.output_text === "string" && interaction.output_text.trim()) {
-    return interaction.output_text.trim();
-  }
-  return null;
-}
-
-function validateAndVerifyResponse(rawText, originalRequest) {
-  let json;
-  try {
-    json = JSON.parse(rawText);
-  } catch {
-    return {
-      ok: false,
-      feedback: "The response was not valid JSON.",
-      code: "INVALID_AI_JSON",
-    };
-  }
-
-  const parsed = analysisResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    const issueSummary = parsed.error.issues
-      .slice(0, 6)
-      .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
-      .join("; ");
-    return {
-      ok: false,
-      feedback: `Schema validation errors: ${issueSummary}`,
-      code: "INVALID_AI_SCHEMA",
-    };
-  }
-
-  const quoteCheck = validateEvidenceQuotations(originalRequest, parsed.data);
-  if (!quoteCheck.valid) {
-    const badList = quoteCheck.invalidQuotes
-      .slice(0, 6)
-      .map((q) => `${q.section}[${q.index}]="${q.evidence}"`)
-      .join("; ");
-    return {
-      ok: false,
-      feedback: `These evidence quotations were not exact substrings of the original request: ${badList}`,
-      code: "INVALID_AI_EVIDENCE",
-    };
-  }
-
-  return { ok: true, data: parsed.data };
-}
-
-export async function analyzeProjectRequest(requestText, options = {}) {
-  const client = options.client ?? getGeminiClient();
-  const model = options.model ?? env.geminiModel;
-  const timeoutMs = options.timeoutMs ?? env.geminiTimeoutMs;
-  const maxRetries = options.maxRetries ?? 1;
-
-  let retryFeedback = null;
-  let lastValidationFailure = null;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    let interaction;
-    try {
-      interaction = await client.interactions.create(
-        {
-          model,
-          system_instruction: SYSTEM_INSTRUCTION,
-          input: buildPrompt(requestText, retryFeedback),
-          store: false,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: analysisJsonSchema,
-          },
-          generation_config: {
-            max_output_tokens: 4096,
-          },
-        },
-        {
-          timeout_ms: timeoutMs,
-          // Disable SDK retry to avoid @google/genai 3.12.0 Undici Request.clone() crash
-          // ("TypeError: unusable") masking upstream 429/503 errors.
-          retries: { strategy: "none" },
-        }
-      );
-    } catch (error) {
-      throw mapGeminiError(error, model);
-    }
-
-    const rawText = extractRawOutputText(interaction);
-    if (!rawText) {
-      lastValidationFailure = {
-        code: "EMPTY_AI_RESPONSE",
-        feedback: "The model returned an empty response.",
-      };
-      retryFeedback = lastValidationFailure.feedback;
-      continue;
-    }
-
-    const validation = validateAndVerifyResponse(rawText, requestText);
-    if (validation.ok) {
-      return {
-        ...validation.data,
-        draftBrief: normalizeEscapedNewlines(validation.data.draftBrief),
-      };
-    }
-
-    lastValidationFailure = validation;
-    retryFeedback = validation.feedback;
-  }
-
-  throw new AppError(
-    502,
-    "INVALID_AI_RESPONSE",
-    "The AI returned an invalid or unverifiable analysis response. Please try again.",
-    env.isProduction ? undefined : { reason: lastValidationFailure?.code }
-  );
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { env } from "../config/env.js";
+import { toGeminiJsonSchema } from "../services/geminiService.js";
 
 const nonEmptyString = z.string().trim().min(1, "Field cannot be empty.");
 
@@ -61,14 +62,7 @@ export const analyzeRequestSchema = z.object({
     ),
 });
 
-function buildGeminiJsonSchema() {
-  const schema = z.toJSONSchema(analysisResponseSchema);
-  // Strip JSON Schema meta keyword not needed inside Gemini response_format.schema
-  delete schema.$schema;
-  return schema;
-}
-
-export const analysisJsonSchema = buildGeminiJsonSchema();
+export const analysisJsonSchema = toGeminiJsonSchema(analysisResponseSchema);
 
 function normalizeForQuoteMatch(text) {
   return text

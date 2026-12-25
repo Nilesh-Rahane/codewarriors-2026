@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowRightLeft,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,55 +12,19 @@ import {
   ListChecks,
   MessageSquareText,
   PencilLine,
-  Quote,
   RotateCcw,
   Sparkles,
 } from "lucide-react";
 import {
-  CLASSIFICATION_LABELS,
-  CLASSIFICATION_STATUSES,
   countUserCorrections,
-  getVisibleEvidence,
   groupReviewItems,
   hasChecklistChanges,
-  requiresClarificationNote,
 } from "../utils/analysisReview.js";
-
-const PRIORITY_STYLES = {
-  High: "bg-rose-50 text-rose-700 ring-rose-200/80",
-  Medium: "bg-amber-50 text-amber-800 ring-amber-200/80",
-  Low: "bg-slate-100 text-slate-700 ring-slate-200/80",
-};
-
-const SECTION_CARD_STYLES = {
-  confirmed: {
-    card: "border-border-subtle bg-white hover:border-emerald-200",
-    quoteWrap: "border-emerald-400 bg-emerald-50/45 text-emerald-950",
-    quoteIcon: "text-emerald-600",
-  },
-  unclear: {
-    card: "border-amber-200/75 bg-amber-50/25",
-    quoteWrap: "border-amber-400 bg-white text-slate-700",
-    quoteIcon: "text-amber-600",
-  },
-  missing: {
-    card: "border-rose-200/70 bg-rose-50/25",
-    quoteWrap: "",
-    quoteIcon: "",
-  },
-};
-
-function PriorityBadge({ value, prefix = "" }) {
-  if (!value) return null;
-  const style = PRIORITY_STYLES[value] || PRIORITY_STYLES.Medium;
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${style}`}
-    >
-      {prefix ? `${prefix}: ${value}` : value}
-    </span>
-  );
-}
+import { analyzeChangeImpact } from "../utils/traceability.js";
+import ReviewItemCard, { PriorityBadge } from "./ReviewItemCard.jsx";
+import TraceabilityPanel from "./TraceabilityPanel.jsx";
+import EstimationPanel from "./EstimationPanel.jsx";
+import ProposalPanel from "./ProposalPanel.jsx";
 
 function EmptyState({ message }) {
   return (
@@ -138,221 +101,30 @@ function CopyButton({
   );
 }
 
-function ReviewItemCard({ item, onMoveClassification }) {
-  const [pendingTarget, setPendingTarget] = useState(null);
-  const [noteInput, setNoteInput] = useState("");
-  const [noteError, setNoteError] = useState("");
-
-  const styles = SECTION_CARD_STYLES[item.status];
-  const visibleEvidence = getVisibleEvidence(item);
-  const moveTargets = CLASSIFICATION_STATUSES.filter(
-    (candidate) => candidate !== item.status
-  );
-
-  const handleTargetClick = (targetStatus) => {
-    if (requiresClarificationNote(item, targetStatus)) {
-      setPendingTarget(targetStatus);
-      setNoteInput(item.userNote || "");
-      setNoteError("");
-      return;
-    }
-
-    const res = onMoveClassification(item.id, targetStatus);
-    if (res?.ok) {
-      setPendingTarget(null);
-      setNoteInput("");
-      setNoteError("");
-    }
-  };
-
-  const handleConfirmMove = (event) => {
-    event.preventDefault();
-    if (!pendingTarget) return;
-
-    const res = onMoveClassification(item.id, pendingTarget, noteInput);
-    if (!res?.ok) {
-      setNoteError(
-        res?.error || "Please provide a clarification note before moving."
-      );
-      return;
-    }
-    setPendingTarget(null);
-    setNoteInput("");
-    setNoteError("");
-  };
-
-  const handleCancelMove = () => {
-    setPendingTarget(null);
-    setNoteInput("");
-    setNoteError("");
-  };
-
-  const noteId = `clarification-note-${item.id}`;
-
-  return (
-    <article
-      className={`rounded-xl border p-4 transition-colors ${styles.card}`}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="text-sm font-semibold leading-snug text-midnight">
-          {item.text}
-        </p>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {item.status === "missing" && (
-            <span className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-rose-700 ring-1 ring-inset ring-rose-200/90">
-              Not stated in request
-            </span>
-          )}
-          {item.status === "confirmed" && item.priority && (
-            <PriorityBadge value={item.priority} />
-          )}
-          {item.status === "missing" && item.priority && (
-            <PriorityBadge value={item.priority} prefix="Impact" />
-          )}
-          {item.isUserCorrected && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-lavender px-2.5 py-0.5 text-[11px] font-medium text-violet-dark ring-1 ring-inset ring-lavender-border">
-              <PencilLine className="h-3 w-3 text-violet" aria-hidden="true" />
-              Edited by you
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Original AI classification trail when user moved an item */}
-      {item.isUserCorrected && (
-        <p className="mt-1.5 text-[11px] font-medium text-slate-500">
-          Originally classified by AI as:{" "}
-          <span className="font-semibold text-slate-700">
-            {CLASSIFICATION_LABELS[item.originalStatus]}
-          </span>
-        </p>
-      )}
-
-      {/* Exact original client-request quote (never shown for Missing items) */}
-      {visibleEvidence && (
-        <blockquote
-          className={`mt-2.5 flex items-start gap-2 rounded-lg border-l-2 px-3 py-2 text-xs leading-relaxed ${styles.quoteWrap}`}
-        >
-          <Quote
-            className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${styles.quoteIcon}`}
-            aria-hidden="true"
-          />
-          <span>“{visibleEvidence}”</span>
-        </blockquote>
-      )}
-
-      {/* User-provided clarification note (kept visually distinct from original quotes) */}
-      {item.userNote && item.status !== "missing" && (
-        <div className="mt-2.5 rounded-lg border border-lavender-border bg-lavender/45 px-3 py-2 text-xs leading-relaxed text-slate-800">
-          <span className="font-semibold text-violet-dark">
-            User clarification (not from original request):{" "}
-          </span>
-          {item.userNote}
-        </div>
-      )}
-
-      {/* Original explanation text preserved where relevant */}
-      {item.status === "unclear" && item.whyUnclear && (
-        <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
-          <span className="font-semibold text-amber-900">Why unclear: </span>
-          {item.whyUnclear}
-        </p>
-      )}
-
-      {item.status === "missing" && item.reason && (
-        <p className="mt-2 text-xs leading-relaxed text-slate-600">
-          {item.reason}
-        </p>
-      )}
-
-      {item.status === "confirmed" && !visibleEvidence && !item.userNote && (
-        <p className="mt-2 text-xs text-slate-500">
-          No original client-request quotation attached.
-        </p>
-      )}
-
-      {/* Inline Move To... controls */}
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border-subtle/80 pt-2.5">
-        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
-          <ArrowRightLeft className="h-3 w-3" aria-hidden="true" />
-          Move to:
-        </span>
-        {moveTargets.map((targetStatus) => (
-          <button
-            key={targetStatus}
-            type="button"
-            onClick={() => handleTargetClick(targetStatus)}
-            aria-label={`Move "${item.text}" to ${CLASSIFICATION_LABELS[targetStatus]}`}
-            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-              pendingTarget === targetStatus
-                ? "border-violet bg-lavender text-violet-dark"
-                : "border-border-subtle bg-white text-slate-600 hover:border-slate-300 hover:bg-surface-muted hover:text-midnight"
-            }`}
-          >
-            {CLASSIFICATION_LABELS[targetStatus]}
-          </button>
-        ))}
-      </div>
-
-      {/* Required clarification prompt when promoting Missing -> Confirmed/Unclear */}
-      {pendingTarget && (
-        <form
-          onSubmit={handleConfirmMove}
-          className="mt-3 rounded-lg border border-lavender-border bg-lavender/40 p-3"
-        >
-          <label
-            htmlFor={noteId}
-            className="block text-xs font-semibold text-midnight"
-          >
-            Clarification note required to move to{" "}
-            {CLASSIFICATION_LABELS[pendingTarget]}
-          </label>
-          <p className="mt-0.5 text-[11px] text-slate-600">
-            Stored separately as user clarification — never shown as an original
-            client-request quotation.
-          </p>
-          <textarea
-            id={noteId}
-            value={noteInput}
-            onChange={(e) => {
-              setNoteInput(e.target.value);
-              if (noteError) setNoteError("");
-            }}
-            rows={2}
-            placeholder="Describe the confirmation or clarification provided..."
-            className="mt-2 w-full resize-y rounded-lg border border-border-subtle bg-white px-3 py-2 text-xs text-midnight placeholder:text-slate-400 focus:border-violet focus:ring-2 focus:ring-violet/15 focus:outline-none"
-          />
-          {noteError && (
-            <p role="alert" className="mt-1.5 text-[11px] font-medium text-rose-700">
-              {noteError}
-            </p>
-          )}
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <button
-              type="submit"
-              className="rounded-lg bg-violet px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-violet-hover"
-            >
-              Confirm move
-            </button>
-            <button
-              type="button"
-              onClick={handleCancelMove}
-              className="rounded-lg border border-border-subtle bg-white px-3 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-surface-muted hover:text-midnight"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-    </article>
-  );
-}
-
 export default function AnalysisResults({
   result,
   submittedRequest = "",
   reviewItems = [],
   deliverables = [],
+  questions = [],
+  traceGraph = null,
+  changeLog = [],
+  estimate = null,
+  estimateStatus = "idle",
+  estimateError = null,
+  estimateIsStale = false,
+  onGenerateEstimate,
+  proposal = null,
+  proposalStatus = "idle",
+  proposalError = null,
+  proposalIsStale = false,
+  editableProposalSections = {},
+  originalProposalSections = {},
+  onChangeProposalSection,
+  onResetProposalSection,
+  onResetAllProposalEdits,
+  onGenerateProposal,
+  onCopyProposal,
   draftBrief,
   checkedDeliverables = {},
   onChangeDraftBrief,
@@ -389,7 +161,27 @@ export default function AnalysisResults({
     };
   }, []);
 
+  const impactsById = useMemo(() => {
+    if (!traceGraph) return {};
+    const map = {};
+    for (const item of reviewItems) {
+      map[item.id] = analyzeChangeImpact(item, traceGraph);
+    }
+    return map;
+  }, [reviewItems, traceGraph]);
+
   if (!result) return null;
+
+  const effectiveQuestions =
+    questions.length > 0
+      ? questions
+      : (result.clientQuestions || []).map((entry, idx) => ({
+          id: `question-${idx}`,
+          traceId: `Q-${idx + 1}`,
+          question: entry.question,
+          priority: entry.priority || "Medium",
+          reason: entry.reason || "",
+        }));
 
   const grouped = groupReviewItems(reviewItems);
   const correctionCount = countUserCorrections(reviewItems);
@@ -405,7 +197,7 @@ export default function AnalysisResults({
     Boolean(checkedDeliverables[d.id])
   ).length;
   const totalDeliverables = deliverables.length;
-  const totalQuestions = result.clientQuestions.length;
+  const totalQuestions = effectiveQuestions.length;
 
   const summaryMetrics = [
     {
@@ -589,6 +381,7 @@ export default function AnalysisResults({
                     <ReviewItemCard
                       key={item.id}
                       item={item}
+                      impacts={impactsById[item.id] || []}
                       onMoveClassification={onMoveClassification}
                     />
                   ))
@@ -612,6 +405,7 @@ export default function AnalysisResults({
                     <ReviewItemCard
                       key={item.id}
                       item={item}
+                      impacts={impactsById[item.id] || []}
                       onMoveClassification={onMoveClassification}
                     />
                   ))
@@ -637,6 +431,7 @@ export default function AnalysisResults({
                     <ReviewItemCard
                       key={item.id}
                       item={item}
+                      impacts={impactsById[item.id] || []}
                       onMoveClassification={onMoveClassification}
                     />
                   ))
@@ -693,14 +488,21 @@ export default function AnalysisResults({
                                 }
                                 className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-violet accent-violet focus:ring-2 focus:ring-violet/30"
                               />
-                              <span
-                                className={`leading-snug transition-colors ${
-                                  isChecked
-                                    ? "text-slate-400 line-through"
-                                    : "font-medium text-midnight"
-                                }`}
-                              >
-                                {deliverable.item}
+                              <span className="min-w-0 flex-1">
+                                {deliverable.traceId && (
+                                  <span className="mr-1.5 inline-flex items-center rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 ring-1 ring-inset ring-border-subtle">
+                                    {deliverable.traceId}
+                                  </span>
+                                )}
+                                <span
+                                  className={`leading-snug transition-colors ${
+                                    isChecked
+                                      ? "text-slate-400 line-through"
+                                      : "font-medium text-midnight"
+                                  }`}
+                                >
+                                  {deliverable.item}
+                                </span>
                               </span>
                             </label>
                           </li>
@@ -733,9 +535,9 @@ export default function AnalysisResults({
                     <EmptyState message="No follow-up client questions were generated for this request." />
                   ) : (
                     <ol className="space-y-3">
-                      {result.clientQuestions.map((item, idx) => (
+                      {effectiveQuestions.map((item, idx) => (
                         <li
-                          key={`${item.question}-${idx}`}
+                          key={item.id}
                           className="flex items-start gap-3 rounded-xl border border-border-subtle bg-surface/40 p-4"
                         >
                           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-semibold text-sky-800 tabular-nums">
@@ -744,6 +546,11 @@ export default function AnalysisResults({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <p className="text-sm font-medium leading-snug text-midnight">
+                                {item.traceId && (
+                                  <span className="mr-1.5 inline-flex items-center rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 ring-1 ring-inset ring-border-subtle">
+                                    {item.traceId}
+                                  </span>
+                                )}
                                 {item.question}
                               </p>
                               <PriorityBadge value={item.priority} />
@@ -763,7 +570,40 @@ export default function AnalysisResults({
               </div>
             </div>
 
-            {/* 6. Editable Draft Project Brief */}
+            {/* 6. Requirement Traceability & Deterministic Change Impact */}
+            <TraceabilityPanel
+              reviewItems={reviewItems}
+              traceGraph={traceGraph}
+              changeLog={changeLog}
+            />
+
+            {/* 7. AI Project Estimation Engine */}
+            <EstimationPanel
+              estimate={estimate}
+              status={estimateStatus}
+              error={estimateError}
+              isStale={estimateIsStale}
+              hasSourceItems={reviewItems.length > 0 || deliverables.length > 0}
+              onGenerate={onGenerateEstimate}
+            />
+
+            {/* 8. AI Proposal & Scope Generator */}
+            <ProposalPanel
+              proposal={proposal}
+              status={proposalStatus}
+              error={proposalError}
+              isStale={proposalIsStale}
+              hasSourceItems={reviewItems.length > 0 || deliverables.length > 0}
+              editableSections={editableProposalSections}
+              originalSections={originalProposalSections}
+              onChangeSection={onChangeProposalSection}
+              onResetSection={onResetProposalSection}
+              onResetAllEdits={onResetAllProposalEdits}
+              onGenerate={onGenerateProposal}
+              onCopyProposal={onCopyProposal}
+            />
+
+            {/* 9. Editable Draft Project Brief */}
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3.5">
                 <div className="flex items-center gap-2.5">

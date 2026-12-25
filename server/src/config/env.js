@@ -106,11 +106,46 @@ export const env = Object.freeze({
     1000,
     120000
   ),
+  geminiMaxOutputTokens: parsePositiveInt(
+    "GEMINI_MAX_OUTPUT_TOKENS",
+    process.env.GEMINI_MAX_OUTPUT_TOKENS,
+    4096,
+    256,
+    16384
+  ),
+  geminiValidationRetries: parsePositiveInt(
+    "GEMINI_VALIDATION_RETRIES",
+    process.env.GEMINI_VALIDATION_RETRIES,
+    1,
+    0,
+    3
+  ),
   analyzeMaxLength: parsePositiveInt(
     "ANALYZE_MAX_LENGTH",
     process.env.ANALYZE_MAX_LENGTH,
     5000,
     100,
     50000
+  ),
+  aiStructuredMaxLength: parsePositiveInt(
+    "AI_STRUCTURED_MAX_LENGTH",
+    process.env.AI_STRUCTURED_MAX_LENGTH,
+    20000,
+    1000,
+    100000
+  ),
+  rateLimitWindowMs: parsePositiveInt(
+    "RATE_LIMIT_WINDOW_MS",
+    process.env.RATE_LIMIT_WINDOW_MS,
+    60000,
+    1000,
+    3600000
+  ),
+  rateLimitMaxRequests: parsePositiveInt(
+    "RATE_LIMIT_MAX_REQUESTS",
+    process.env.RATE_LIMIT_MAX_REQUESTS,
+    15,
+    1,
+    1000
   ),
 });

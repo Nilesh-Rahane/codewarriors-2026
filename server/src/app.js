@@ -9,6 +9,11 @@ const app = express();
 
 app.disable("x-powered-by");
 
+// Trust single reverse proxy hop (e.g., Render) in production so req.ip reflects client IP
+if (env.isProduction) {
+  app.set("trust proxy", 1);
+}
+
 app.use(
   cors({
     origin(origin, callback) {

@@ -1,3 +1,5 @@
+import { attachSourceTraceability } from "./traceability.js";
+
 export const CLASSIFICATION_STATUSES = ["confirmed", "unclear", "missing"];
 
 export const CLASSIFICATION_LABELS = Object.freeze({
@@ -8,13 +10,14 @@ export const CLASSIFICATION_LABELS = Object.freeze({
 
 /**
  * Hydrates a raw /api/analyze response into immutable-origin review state
- * with stable client-side item IDs (never relying on array indexes).
+ * with stable client-side item IDs, permanent traceIds, and exact source span metadata.
  */
-export function hydrateReviewState(analysisResult) {
+export function hydrateReviewState(analysisResult, submittedRequest = "") {
   if (!analysisResult) {
     return {
       reviewItems: [],
       deliverables: [],
+      questions: [],
       checkedDeliverables: {},
     };
   }
@@ -22,6 +25,7 @@ export function hydrateReviewState(analysisResult) {
   const confirmedItems = (analysisResult.confirmedRequirements || []).map(
     (entry, index) => ({
       id: `confirmed-${index}`,
+      traceId: `REQ-C${index + 1}`,
       status: "confirmed",
       originalStatus: "confirmed",
       text: entry.requirement,
@@ -37,6 +41,7 @@ export function hydrateReviewState(analysisResult) {
   const unclearItems = (analysisResult.unclearRequirements || []).map(
     (entry, index) => ({
       id: `unclear-${index}`,
+      traceId: `REQ-U${index + 1}`,
       status: "unclear",
       originalStatus: "unclear",
       text: entry.requirement,
@@ -52,6 +57,7 @@ export function hydrateReviewState(analysisResult) {
   const missingItems = (analysisResult.missingDecisions || []).map(
     (entry, index) => ({
       id: `missing-${index}`,
+      traceId: `DEC-M${index + 1}`,
       status: "missing",
       originalStatus: "missing",
       text: entry.decision,
@@ -67,8 +73,19 @@ export function hydrateReviewState(analysisResult) {
   const deliverables = (analysisResult.deliverables || []).map(
     (entry, index) => ({
       id: `deliverable-${index}`,
+      traceId: `DEL-${index + 1}`,
       item: entry.item,
       originalCompleted: Boolean(entry.completed),
+    })
+  );
+
+  const questions = (analysisResult.clientQuestions || []).map(
+    (entry, index) => ({
+      id: `question-${index}`,
+      traceId: `Q-${index + 1}`,
+      question: entry.question,
+      priority: entry.priority || "Medium",
+      reason: entry.reason || "",
     })
   );
 
@@ -77,9 +94,13 @@ export function hydrateReviewState(analysisResult) {
     checkedDeliverables[deliverable.id] = deliverable.originalCompleted;
   }
 
+  const rawReviewItems = [...confirmedItems, ...unclearItems, ...missingItems];
+  const reviewItems = attachSourceTraceability(rawReviewItems, submittedRequest);
+
   return {
-    reviewItems: [...confirmedItems, ...unclearItems, ...missingItems],
+    reviewItems,
     deliverables,
+    questions,
     checkedDeliverables,
   };
 }
@@ -87,8 +108,8 @@ export function hydrateReviewState(analysisResult) {
 /**
  * Restores classifications and checklist state back to the original AI output.
  */
-export function restoreAiReviewState(analysisResult) {
-  return hydrateReviewState(analysisResult);
+export function restoreAiReviewState(analysisResult, submittedRequest = "") {
+  return hydrateReviewState(analysisResult, submittedRequest);
 }
 
 /**
