@@ -44,16 +44,16 @@ function SectionHeader({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-subtle pb-3.5">
-      <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2.5">
         <span
-          className={`flex h-8 w-8 items-center justify-center rounded-lg ring-1 ring-inset ${iconClass}`}
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${iconClass}`}
         >
           <Icon className="h-4 w-4" aria-hidden="true" />
         </span>
         <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-midnight">
           {title}
         </h3>
-        <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
           {countLabel ?? `${count} ${count === 1 ? "item" : "items"}`}
         </span>
       </div>
@@ -325,13 +325,13 @@ export default function AnalysisResults({
                 aria-controls="original-request-snapshot"
                 className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-muted/70"
               >
-                <span className="flex items-center gap-2 text-xs font-semibold tracking-wide text-midnight uppercase">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wide text-midnight uppercase">
                   <FileText
-                    className="h-3.5 w-3.5 text-slate-500"
+                    className="h-3.5 w-3.5 shrink-0 text-slate-500"
                     aria-hidden="true"
                   />
-                  Original Submitted Request
-                  <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium tracking-normal text-slate-500 normal-case ring-1 ring-border-subtle tabular-nums">
+                  <span>Original Submitted Request</span>
+                  <span className="whitespace-nowrap rounded-md bg-white px-2 py-0.5 text-[11px] font-medium tracking-normal text-slate-500 normal-case ring-1 ring-border-subtle tabular-nums">
                     {submittedRequest.length.toLocaleString()} chars · read-only
                     snapshot
                   </span>
@@ -647,6 +647,7 @@ export default function AnalysisResults({
                 </label>
                 <textarea
                   id="draft-brief-editor"
+                  aria-label="Editable draft project brief"
                   value={draftBrief}
                   onChange={(e) => onChangeDraftBrief(e.target.value)}
                   rows={10}

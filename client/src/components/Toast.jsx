@@ -10,6 +10,7 @@ export default function Toast({ toast, onDismiss }) {
     <div
       role={isError ? "alert" : "status"}
       aria-live={isError ? "assertive" : "polite"}
+      aria-atomic="true"
       className="fixed right-4 bottom-4 z-50 w-[calc(100%-2rem)] max-w-sm animate-toast-in sm:right-6 sm:bottom-6"
     >
       <div

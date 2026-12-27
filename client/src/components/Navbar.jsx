@@ -45,7 +45,7 @@ export default function Navbar() {
 
         <nav
           aria-label="Primary navigation"
-          className="hidden items-center gap-1 md:flex"
+          className="hidden items-center gap-1 lg:flex"
         >
           {NAV_LINKS.map((link) => (
             <a
@@ -58,7 +58,7 @@ export default function Navbar() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-3 md:flex">
+        <div className="hidden items-center gap-3 lg:flex">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-slate-600">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
             AI Workspace
@@ -75,7 +75,7 @@ export default function Navbar() {
         <button
           type="button"
           onClick={() => setMobileOpen((prev) => !prev)}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle text-slate-700 transition-colors hover:bg-surface md:hidden"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle text-slate-700 transition-colors hover:bg-surface lg:hidden"
           aria-label={mobileOpen ? "Close menu" : "Open menu"}
           aria-expanded={mobileOpen}
         >
@@ -84,7 +84,7 @@ export default function Navbar() {
       </div>
 
       {mobileOpen && (
-        <div className="border-t border-border-subtle bg-white px-4 py-3 md:hidden">
+        <div className="border-t border-border-subtle bg-white px-4 py-3 lg:hidden">
           <nav className="flex flex-col gap-1" aria-label="Mobile navigation">
             {NAV_LINKS.map((link) => (
               <a

@@ -313,7 +313,7 @@ function StructuredSectionBody({ sectionKey, proposal }) {
             <StatusTag
               label={
                 proposal.effortAndResources.availability === "estimated"
-                  ? "From Phase 9D Estimate"
+                  ? "From Project Estimate"
                   : "Estimation Unavailable"
               }
               tone={
@@ -579,7 +579,7 @@ export default function ProposalPanel({
             </h3>
             <p className="text-[11px] text-slate-500">
               12-section editable SOW grounded in reviewed scope, traceability
-              IDs, and Phase 9D estimates
+              IDs, and AI Project Estimation
             </p>
           </div>
         </div>
@@ -861,6 +861,7 @@ export default function ProposalPanel({
                     </label>
                     <textarea
                       id={`proposal-edit-${key}`}
+                      aria-label={`Edit ${label}`}
                       value={editableSections[key] ?? ""}
                       onChange={(e) => onChangeSection(key, e.target.value)}
                       rows={6}

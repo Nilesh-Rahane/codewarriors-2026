@@ -517,7 +517,7 @@ export default function TraceabilityPanel({
               </span>{" "}
               estimation <span className="font-mono">TASK-*</span>{" "}
               {traceGraph.tasks.length === 1 ? "item" : "items"} below and ready
-              for upcoming Proposal / SOW generation.
+              for Proposal &amp; SOW generation.
             </>
           ) : (
             <>
@@ -526,8 +526,8 @@ export default function TraceabilityPanel({
               <span className="font-mono">DEL-*</span>,{" "}
               <span className="font-mono">Q-*</span>) remain fixed across edits
               and connect directly into Project Estimation (
-              <span className="font-mono">TASK-*</span>) and upcoming Proposal /
-              SOW modules.
+              <span className="font-mono">TASK-*</span>) and Proposal &amp; SOW
+              generation below.
             </>
           )}
         </span>
